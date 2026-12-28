@@ -2,7 +2,7 @@ FROM python:3.11-slim
 
 # System dependencies for Chromium
 RUN apt-get update && apt-get install -y \
-    wget curl gnupg ca-certificates \
+    wget curl gnupg ca-certificates libatomic1 \
     --no-install-recommends && rm -rf /var/lib/apt/lists/*
 
 WORKDIR /app
