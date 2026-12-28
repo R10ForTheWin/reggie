@@ -235,12 +235,17 @@ def set_yards(key, practice_id, yards):
 
 _YARDS_TO_METRES = 0.9144
 
-# Matches Artie's activity column. Reggie has only ever tracked pool practices,
+# Reggie's own activity values. Reggie has only ever tracked pool practices,
 # so that stays the default for every existing row.
 POOL  = "pool_swim"
 OCEAN = "ocean_swim"
 ACTIVITIES = (POOL, OCEAN)
 _ARTIE_FILE_TYPE = {POOL: "Pool Swim", OCEAN: "Open Water Swim"}
+
+# Artie merged pool and ocean into one 'swim' activity (2026-11-08) and keeps
+# the difference in a separate ocean flag. Artie treats anything Reggie sends
+# as a pool swim.
+_ARTIE_SWIM = "swim"
 
 
 def clean_activity(raw):
@@ -321,16 +326,19 @@ def sync_to_artie(key, class_date, yards, class_name=None, activity=POOL):
             # Don't fight a workout that's already there by hand. Reggie only
             # ever owns rows it wrote (source='reggie'); anything the swimmer
             # entered themselves for that day wins and is left untouched.
+            # An ocean swim the same day is a different session, and a
+            # teammate's stand-in copy ('shared') gives way to real data.
             cur.execute(
                 """
                 select 1 from public.workouts
                  where activity = %s
-                   and workout_date = %s
+                   and left(workout_date, 10) = %s
                    and name = %s
-                   and coalesce(source, '') <> 'reggie'
+                   and coalesce(source, '') not in ('reggie', 'shared')
+                   and ocean is not true
                  limit 1
                 """,
-                (activity, date_text, share["athlete_name"]),
+                (_ARTIE_SWIM, date_text, share["athlete_name"]),
             )
             if cur.fetchone():
                 _log.info("Artie sync: %s already logged by hand for %s", activity, date_text)
@@ -348,7 +356,7 @@ def sync_to_artie(key, class_date, yards, class_name=None, activity=POOL):
                 returning id
                 """,
                 (share["athlete_name"], file_name,
-                 _ARTIE_FILE_TYPE[activity], date_text, metres, activity),
+                 _ARTIE_FILE_TYPE[activity], date_text, metres, _ARTIE_SWIM),
             )
             return cur.fetchone() is not None
     except Exception as e:
@@ -387,12 +395,14 @@ def import_from_artie(key):
         with _connect() as conn, conn.cursor() as cur:
             cur.execute(
                 """
-                select workout_date, activity, distance_m
+                select workout_date,
+                       case when ocean then 'ocean_swim' else 'pool_swim' end,
+                       distance_m
                   from public.workouts
                  where name = %s
-                   and activity in ('pool_swim', 'ocean_swim')
+                   and activity = 'swim'
                    and distance_m is not null
-                   and coalesce(source, '') <> 'reggie'
+                   and coalesce(source, '') not in ('reggie', 'shared')
                 """,
                 (share["athlete_name"],),
             )
